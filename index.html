@@ -646,7 +646,7 @@ function pauseFlight() {
   pressed.clear();
   drone.speed = drone.turn = drone.climb = 0;
   drone.vx = drone.vy = drone.vz = 0;
-  drone.radioWait = true;                  // grįžus prie pulto – laukti gazo
+  drone.radioWait = true;                  // grįžus prie pulto – laukti throttle
 }
 
 function resumeFlight() {
@@ -902,7 +902,7 @@ function updateOsd() {
 
   // Įspėjimai
   const radioOn = !!radioActive();
-  $('oWarn').textContent = radioOn && d.radioWait ? 'PAKELK GAZĄ' : (cellV < LOW_CELL_V ? 'LOW BAT' : '');
+  $('oWarn').textContent = radioOn && d.radioWait ? 'THROTTLE UP' : (cellV < LOW_CELL_V ? 'LOW BAT' : '');
 
   // Dirbtinis horizontas: pasvyra posūkyje, juda kartu su kameros kampu
   const hz = $('oHorizon');
@@ -1041,10 +1041,10 @@ function stick(v) {
 
 // Svirčių nustatymas: pajudini svirtį – programa atpažįsta, kuri ašis ir kuria kryptimi
 const WIZ_STEPS = [
-  { key: 'thr',   name: 'Gazas',     text: 'GAZAS: patrauk gazo svirtį iki galo AUKŠTYN ir palaikyk.' },
-  { key: 'yaw',   name: 'Posūkis',   text: 'POSŪKIS (yaw): stumk posūkio svirtį į DEŠINĘ ir palaikyk.' },
-  { key: 'pitch', name: 'Pirmyn',    text: 'PIRMYN (pitch): stumk pitch svirtį NUO SAVĘS ir palaikyk.' },
-  { key: 'roll',  name: 'Į šoną',    text: 'Į ŠONĄ (roll): stumk roll svirtį į DEŠINĘ ir palaikyk.' },
+  { key: 'thr',   name: 'Throttle', text: 'THROTTLE: patrauk throttle svirtį iki galo AUKŠTYN ir palaikyk.' },
+  { key: 'yaw',   name: 'Yaw',      text: 'YAW: stumk yaw svirtį į DEŠINĘ ir palaikyk.' },
+  { key: 'pitch', name: 'Pitch',    text: 'PITCH: stumk pitch svirtį NUO SAVĘS (pirmyn) ir palaikyk.' },
+  { key: 'roll',  name: 'Roll',     text: 'ROLL: stumk roll svirtį į DEŠINĘ ir palaikyk.' },
 ];
 let wiz = null;
 
@@ -1060,7 +1060,7 @@ function wizStep(p) {
   wiz.cand = null;
   const st = WIZ_STEPS[wiz.step];
   $('wizText').textContent = `${wiz.step + 1}/${WIZ_STEPS.length}. ${st.text}`
-    + (wiz.step === 0 ? ' (Prieš tai: gazas apačioje, kitos svirtys per vidurį.)' : '');
+    + (wiz.step === 0 ? ' (Prieš tai: throttle apačioje, kitos svirtys per vidurį.)' : '');
 }
 function wizPoll() {
   if (!wiz) return;
