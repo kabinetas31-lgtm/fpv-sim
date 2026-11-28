@@ -14,6 +14,8 @@
 <!-- OSD: tipinis FPV (Betaflight stiliaus) OSD be LQ ir ANGL; Z / X – vaizdo triukšmas 0–10 -->
 <!-- Misijos: startą ir taikinį galima išsaugoti su pavadinimu ir vėliau pasirinkti iš sąrašo -->
 <!-- Objektyvas: F – įprastas → FPV plataus kampo („žuvies akis“) → FPV 4:3 su juodais šonais -->
+<!-- Pultas: Radiomaster (EdgeTX) per USB kaip žaidimų valdiklis, svirčių nustatymas, angle režimo fizika -->
+<!-- M – skrydžio režimas pultu: ANGLE (išsilygina) ↔ ACRO (svirtys suka droną, galima apsiversti) -->
 <script src="https://cdn.jsdelivr.net/npm/cesium@1.147.0/Build/Cesium/Cesium.js"></script>
 <link href="https://cdn.jsdelivr.net/npm/cesium@1.147.0/Build/Cesium/Widgets/widgets.css" rel="stylesheet">
 <script src="https://cdn.jsdelivr.net/npm/mgrs@2.2.0/dist/mgrs.min.js"></script>
@@ -44,6 +46,17 @@
   .panel select { width: 100%; box-sizing: border-box; padding: 10px 12px; font-size: 17px;
     border-radius: 6px; border: 1px solid #555; background: #111; color: #fff; }
   .panel hr { border: none; border-top: 1px solid #3a3f47; margin: 16px 0 4px; }
+  .panel label.check { display: flex; gap: 10px; align-items: center; margin-top: 14px; }
+  .panel label.check input { width: auto; margin: 0; transform: scale(1.3); }
+  .panel ol.small { margin: 4px 0 8px; }
+  #radioBars { margin-top: 8px; display: grid; grid-template-columns: 70px 1fr 48px; gap: 4px 8px;
+    font-size: 13px; color: #bbb; align-items: center; }
+  .bar { height: 10px; background: #111; border: 1px solid #444; border-radius: 3px; position: relative; overflow: hidden; }
+  .bar i { position: absolute; top: 0; bottom: 0; background: #2f7de1; }
+  .bar b { position: absolute; top: 0; bottom: 0; left: 50%; width: 1px; background: #666; }
+  #wizBox { margin-top: 12px; padding: 10px 12px; border-radius: 6px; background: #12263f;
+    border: 1px solid #2f7de1; font-size: 16px; }
+  #wizBox p { margin: 0; }
   .small { font-size: 14px; color: #aaa; margin: 12px 0 0; }
   .err { color: #ff8a8a; min-height: 22px; margin-top: 10px; font-size: 15px; white-space: pre-line; }
   .buttons { margin-top: 14px; display: flex; gap: 10px; }
@@ -100,6 +113,7 @@
 <div id="hud" class="hidden"></div>
 <div id="topButtons" class="hidden">
   <button id="btnMission">Misija</button>
+  <button id="btnRadio">Pultas</button>
   <button id="btnToken">Token</button>
 </div>
 <div id="status" class="hidden"></div>
@@ -124,6 +138,7 @@
   <span class="k"><b>N</b> naktis (IR)</span><span class="sep">·</span>
   <span class="k"><b>Z</b> / <b>X</b> triukšmas</span><span class="sep">·</span>
   <span class="k"><b>F</b> objektyvas</span><span class="sep">·</span>
+  <span class="k"><b>M</b> angle / acro</span><span class="sep">·</span>
   <span class="k"><b>+</b> / <b>−</b> detalumas</span>
 </div>
 
@@ -143,6 +158,28 @@
     <div class="buttons">
       <button id="tokenSave">Išsaugoti</button>
       <button id="tokenCancel" class="secondary hidden">Atšaukti</button>
+    </div>
+  </div>
+</div>
+
+<!-- Pulto ekranas -->
+<div id="radioOverlay" class="overlay hidden">
+  <div class="panel">
+    <h2>Pultas</h2>
+    <ol class="small">
+      <li>Prijunk Radiomaster pultą (Boxer, TX16S, TX15, TX12, Pocket ar kitą EdgeTX) USB laidu.</li>
+      <li>Pulte pasirink <b>USB Joystick (HID)</b>.</li>
+      <li>Pajudink svirtis – pultas atsiras žemiau.</li>
+    </ol>
+    <div class="hint" id="radioStatus"></div>
+    <div id="radioBars"></div>
+    <div id="wizBox" class="hidden"><p id="wizText"></p></div>
+    <p class="small" id="radioMapInfo"></p>
+    <label class="check"><input type="checkbox" id="radioUse"> Valdyti pultu</label>
+    <p class="small">Klavišai N, F, Z / X, R, L, + / − veikia ir skrendant pultu.</p>
+    <div class="buttons">
+      <button id="radioSetup">Nustatyti svirtis</button>
+      <button id="radioClose" class="secondary">Uždaryti</button>
     </div>
   </div>
 </div>
@@ -218,6 +255,22 @@ const HOVER_A    = 12;    // srovė kabant, A
 const CRUISE_A   = 35;    // srovė didžiausiu greičiu, A
 const CLIMB_A    = 15;    // papildoma srovė kylant, A
 const LOW_CELL_V = 3.5;   // „LOW BAT“, kai vienam elementui liko mažiau, V
+
+// Pultas (angle režimas, orientacijai treniruoti – ne acro)
+const RADIO = {
+  DEAD: 0.03,        // svirties „mirusi zona“ prie vidurio
+  EXPO: 0.3,         // expo kaip Betaflight: prie vidurio švelniau
+  MAX_TILT: 45,      // didžiausias pasvirimas, °
+  TILT_RATE: 300,    // kaip greitai pasvyra, °/s
+  YAW_RATE: 150,     // didžiausias sukimasis, °/s
+  HOVER_THR: 0.40,   // gazas kabojimui (0..1)
+  DRAG: 0.011,       // oro pasipriešinimas (≈108 km/h pilnai pasvirus)
+  G: 9.81,
+};
+const CAM_TILT_DEG = 0;        // kameros pakreipimas skrendant pultu, ° (fiksuotas)
+const ACRO = { CENTER: 70, MAX: 670 };   // acro greičiai kaip Betaflight „Actual“: vidurys ir maksimumas, °/s
+const KEY_FMODE    = 'fpvsim_flightmode';
+const KEY_RADIO    = 'fpvsim_radio';
 
 // Vaizdo triukšmas: Z / X, lygiai 0–10 (0 = švarus)
 const NOISE_MAX  = 10;
@@ -578,6 +631,7 @@ async function flyToStart(start) {
     heading: 0,
     pitch: rad(TILT_START),
     speed: 0, turn: 0, climb: 0,
+    vx: 0, vy: 0, vz: 0, pitchB: 0, rollB: 0, radioWait: true, thrPct: null,
   });
   groundH = ground;
   flightId++; groundBusy = false;           // pamiršti senas užklausas
@@ -591,6 +645,8 @@ function pauseFlight() {
   flying = false;
   pressed.clear();
   drone.speed = drone.turn = drone.climb = 0;
+  drone.vx = drone.vy = drone.vz = 0;
+  drone.radioWait = true;                  // grįžus prie pulto – laukti gazo
 }
 
 function resumeFlight() {
@@ -610,9 +666,34 @@ function flightTick() {
   lastT = now;
   if (!flying) return;
 
+  const pad = radioActive();
+  if (pad) radioFlight(pad, dt); else keyboardFlight(dt);
+  const d = drone;
+
+  // OSD: laikmatis ir baterija
+  osdState.sec += dt;
+  osdState.mah += osdState.amps * dt / 3.6;
+
+  const pos = Cesium.Cartesian3.fromRadians(d.lon, d.lat, d.h);
+  if (d.camDir) {                          // pultu: kamera pagal drono padėtį (veikia ir apsivertus)
+    const enu = Cesium.Transforms.eastNorthUpToFixedFrame(pos, Cesium.Ellipsoid.WGS84, scratchM4);
+    const dir = Cesium.Matrix4.multiplyByPointAsVector(enu, new Cesium.Cartesian3(...d.camDir), new Cesium.Cartesian3());
+    const up = Cesium.Matrix4.multiplyByPointAsVector(enu, new Cesium.Cartesian3(...d.camUp), new Cesium.Cartesian3());
+    viewer.camera.setView({ destination: pos, orientation: { direction: dir, up } });
+  } else {
+    viewer.camera.setView({ destination: pos, orientation: { heading: d.heading, pitch: d.pitch, roll: d.roll } });
+  }
+
+  if (now - lastOsdT > 100) { lastOsdT = now; updateOsd(); }
+}
+
+// Skrydis klaviatūra
+function keyboardFlight(dt) {
   const k = (a) => pressed.has(a);
   const d = drone;
   const maxV = MAX_KMH / 3.6, backV = BACK_KMH / 3.6;
+  d.thrPct = null;
+  d.camDir = null;
 
   // Greitis pirmyn / atgal (sklandžiai)
   if (k('fwd') && !k('back'))      d.speed = approach(d.speed, maxV, ACCEL * dt);
@@ -648,19 +729,125 @@ function flightTick() {
   // Pasvirimas posūkyje – tik kai skrenda (vietoje sukantis nesvyra)
   const roll = rad(BANK_DEG) * (d.turn / turnMax) * Math.min(1, Math.abs(d.speed) / maxV);
   d.roll = roll;
-
-  // OSD: laikmatis ir baterija
-  osdState.sec += dt;
   osdState.amps = HOVER_A + (CRUISE_A - HOVER_A) * Math.min(1, Math.abs(d.speed) / maxV)
                 + Math.max(0, d.climb / CLIMB_MS) * CLIMB_A;
-  osdState.mah += osdState.amps * dt / 3.6;
+}
 
-  viewer.camera.setView({
-    destination: Cesium.Cartesian3.fromRadians(d.lon, d.lat, d.h),
-    orientation: { heading: d.heading, pitch: d.pitch, roll },
-  });
+// Skrydis pultu: paprasta „angle“ fizika – trauka, gravitacija, oro pasipriešinimas, inercija
+function radioFlight(p, dt) {
+  const m = padMap(p), R = RADIO, d = drone;
+  const thr = thrVal(p, m);
+  const pitchIn = stick(axisVal(p, m.pitch));
+  const rollIn = stick(axisVal(p, m.roll));
+  const yawIn = stick(axisVal(p, m.yaw));
+  d.thrPct = Math.round(thr * 100);
 
-  if (now - lastOsdT > 100) { lastOsdT = now; updateOsd(); }
+  let frozen = false;
+  if (d.radioWait) {                       // dronas kabo, kol pilotas pakels gazą iki kabojimo
+    if (thr >= R.HOVER_THR - 0.05) d.radioWait = false;
+    else {
+      frozen = true;
+      d.vx = d.vy = d.vz = 0; d.pitchB = d.rollB = 0;
+      d.q = attitudeFromAngles(d.heading, 0, 0);
+      osdState.amps = 0.5;
+    }
+  }
+
+  if (!frozen) {
+    if (flightMode === 'ACRO') {
+      // ACRO: svirtys nurodo sukimosi greitį, atleidus – dronas lieka toks, koks buvo
+      if (!d.q) d.q = attitudeFromAngles(d.heading, d.pitchB, d.rollB);
+      const wr = acroRate(axisVal(p, m.roll)), wp = acroRate(axisVal(p, m.pitch)), wy = -acroRate(axisVal(p, m.yaw));
+      const w = Math.hypot(wr, wp, wy);
+      if (w > 1e-6) {
+        const axis = new Cesium.Cartesian3(wr / w, wp / w, wy / w);
+        const dq = Cesium.Quaternion.fromAxisAngle(axis, w * dt, scratchQ);
+        d.q = Cesium.Quaternion.normalize(Cesium.Quaternion.multiply(d.q, dq, new Cesium.Quaternion()), d.q);
+      }
+    } else {
+      // ANGLE: svirtys nurodo pasvirimą, yaw – sukimosi greitį
+      d.pitchB = approach(d.pitchB, rad(R.MAX_TILT) * pitchIn, rad(R.TILT_RATE) * dt);
+      d.rollB  = approach(d.rollB,  rad(R.MAX_TILT) * rollIn,  rad(R.TILT_RATE) * dt);
+      d.heading = Cesium.Math.zeroToTwoPi(d.heading + rad(R.YAW_RATE) * yawIn * dt);
+      d.q = attitudeFromAngles(d.heading, d.pitchB, d.rollB);
+    }
+  }
+
+  // Drono ašys vietinėje sistemoje (rytai, šiaurė, aukštyn): pirmyn, kairėn, aukštyn
+  const M = Cesium.Matrix3.fromQuaternion(d.q, scratchM3);
+  const f = [M[0], M[1], M[2]], l = [M[3], M[4], M[5]], u = [M[6], M[7], M[8]];
+
+  if (!frozen) {
+    // Trauka išilgai drono „aukštyn“ ašies + gravitacija + oro pasipriešinimas
+    const T = thr / R.HOVER_THR * R.G;
+    const spd = Math.hypot(d.vx, d.vy, d.vz);
+    d.vx += (T * u[0] - R.DRAG * spd * d.vx) * dt;              // rytai
+    d.vy += (T * u[1] - R.DRAG * spd * d.vy) * dt;              // šiaurė
+    d.vz += (T * u[2] - R.G - R.DRAG * spd * d.vz) * dt;        // aukštyn
+
+    d.lat += d.vy * dt / EARTH_R;
+    d.lon += d.vx * dt / (EARTH_R * Math.cos(d.lat));
+    d.h += d.vz * dt;
+
+    // Ant žemės: žemiau nenukrenta, slysta lėčiau
+    if (groundH !== null && d.h < groundH + MIN_AGL) {
+      d.h = groundH + MIN_AGL;
+      if (d.vz < 0) d.vz = 0;
+      const k = Math.max(0, 1 - 4 * dt);
+      d.vx *= k; d.vy *= k;
+    }
+    osdState.amps = 3 + 70 * Math.pow(thr, 1.5);
+  }
+
+  // Kamera pritvirtinta prie drono (pakreipta CAM_TILT_DEG aukštyn)
+  const t = rad(CAM_TILT_DEG), ct = Math.cos(t), st = Math.sin(t);
+  d.camDir = [f[0] * ct + u[0] * st, f[1] * ct + u[1] * st, f[2] * ct + u[2] * st];
+  d.camUp  = [u[0] * ct - f[0] * st, u[1] * ct - f[1] * st, u[2] * ct - f[2] * st];
+  const right = [                                            // kameros „dešinė“ = kryptis × viršus
+    d.camDir[1] * d.camUp[2] - d.camDir[2] * d.camUp[1],
+    d.camDir[2] * d.camUp[0] - d.camDir[0] * d.camUp[2],
+    d.camDir[0] * d.camUp[1] - d.camDir[1] * d.camUp[0],
+  ];
+  d.pitch = Math.asin(Cesium.Math.clamp(d.camDir[2], -1, 1));   // OSD horizontui
+  d.roll = Math.atan2(-right[2], d.camUp[2]);
+
+  // Kampai, kad perjungus į ANGLE dronas tęstų iš tos pačios padėties
+  if (flightMode === 'ACRO') {
+    d.heading = Cesium.Math.zeroToTwoPi(Math.atan2(f[0], f[1]));
+    d.pitchB = Math.asin(Cesium.Math.clamp(-f[2], -1, 1));
+    d.rollB = Math.asin(Cesium.Math.clamp(l[2], -1, 1));
+  }
+
+  d.speed = Math.hypot(d.vx, d.vy);
+  d.climb = d.vz;
+}
+
+const scratchQ = new Cesium.Quaternion();
+const scratchM3 = new Cesium.Matrix3();
+const scratchM4 = new Cesium.Matrix4();
+
+// Drono padėtis iš kampų: kryptis (0 = šiaurė), nosis žemyn (+), pasvirimas į dešinę (+)
+function attitudeFromAngles(heading, pitchB, rollB) {
+  const Q = Cesium.Quaternion, C3 = Cesium.Cartesian3;
+  const qy = Q.fromAxisAngle(C3.UNIT_Z, Math.PI / 2 - heading, new Q());
+  const qp = Q.fromAxisAngle(C3.UNIT_Y, pitchB, new Q());
+  const qr = Q.fromAxisAngle(C3.UNIT_X, rollB, new Q());
+  return Q.multiply(Q.multiply(qy, qp, new Q()), qr, new Q());
+}
+
+// Acro sukimosi greitis iš svirties (rad/s): prie vidurio švelnu, kraštuose – greita
+function acroRate(v) {
+  if (Math.abs(v) < RADIO.DEAD) return 0;
+  return rad(v * (ACRO.CENTER + (ACRO.MAX - ACRO.CENTER) * v * v));
+}
+
+// M: ANGLE ↔ ACRO
+function toggleFlightMode() {
+  flightMode = flightMode === 'ACRO' ? 'ANGLE' : 'ACRO';
+  save(KEY_FMODE, flightMode);
+  if (flightMode === 'ACRO') drone.q = attitudeFromAngles(drone.heading, drone.pitchB || 0, drone.rollB || 0);
+  updateOsd();
+  flashStatus(flightMode + (radioActive() ? '' : ' (veikia skrendant pultu)'));
 }
 
 // Žemės aukštis iš Cesium World Terrain (be medžių ir namų). Grąžina metrus arba null.
@@ -705,7 +892,8 @@ function updateOsd() {
 
   // Apačia: greitis, „gazas“, aukštis
   $('oSpeed').textContent = `${Math.round(Math.abs(d.speed) * 3.6)}km/h`;
-  const thr = 38 + 30 * Math.min(1, Math.abs(d.speed) / maxV) + 25 * (d.climb / CLIMB_MS);
+  const thr = d.thrPct != null ? d.thrPct
+            : 38 + 30 * Math.min(1, Math.abs(d.speed) / maxV) + 25 * (d.climb / CLIMB_MS);
   $('oThr').textContent = `THR ${Math.round(Math.max(0, Math.min(100, thr)))}%`;
   const alt = $('oAlt');
   const agl = groundH === null ? null : Math.round(d.h - groundH);
@@ -713,7 +901,8 @@ function updateOsd() {
   alt.classList.toggle('blink', agl !== null && agl < LOW_AGL);
 
   // Įspėjimai
-  $('oWarn').textContent = cellV < LOW_CELL_V ? 'LOW BAT' : '';
+  const radioOn = !!radioActive();
+  $('oWarn').textContent = radioOn && d.radioWait ? 'PAKELK GAZĄ' : (cellV < LOW_CELL_V ? 'LOW BAT' : '');
 
   // Dirbtinis horizontas: pasvyra posūkyje, juda kartu su kameros kampu
   const hz = $('oHorizon');
@@ -725,7 +914,8 @@ function updateOsd() {
   // Informacija kairėje viršuje (ne OSD dalis)
   const cam = $('hudCam');
   if (cam) cam.textContent = `Kamera ${Math.round(Cesium.Math.toDegrees(d.pitch))}° · Triukšmas ${noiseLevel}/${NOISE_MAX}`
-                           + (lensMode > 0 ? ` · ${LENS_NAMES[lensMode]}` : '');
+                           + (lensMode > 0 ? ` · ${LENS_NAMES[lensMode]}` : '')
+                           + (radioOn ? ` · Pultas ${flightMode}` : '');
   updateTilesInfo();
 }
 
@@ -814,6 +1004,144 @@ function createIrStage() {
   stage.enabled = false;
   viewer.scene.postProcessStages.add(stage);
   return stage;
+}
+
+// ===== Pultas (Gamepad API) =====
+// EdgeTX pultas USB Joystick režime naršyklei atrodo kaip žaidimų valdiklis: kanalai = ašys (−1..1).
+function loadRadioCfg() {
+  try {
+    const c = JSON.parse(load(KEY_RADIO) || '{}');
+    return { use: !!c.use, maps: c.maps || {} };
+  } catch (e) { return { use: false, maps: {} }; }
+}
+function saveRadioCfg() { save(KEY_RADIO, JSON.stringify(radioCfg)); }
+let radioCfg = loadRadioCfg();
+let flightMode = load(KEY_FMODE) === 'ACRO' ? 'ACRO' : 'ANGLE';   // skrydžio režimas pultu
+
+function allPads() {
+  const list = navigator.getGamepads ? Array.from(navigator.getGamepads()) : [];
+  return list.filter((p) => p && p.connected);
+}
+function getPad() {                       // pirmenybė pultui, kurio svirtys jau nustatytos
+  const pads = allPads();
+  return pads.find((p) => radioCfg.maps[p.id]) || pads[0] || null;
+}
+function padMap(p) { return p ? radioCfg.maps[p.id] : null; }
+function radioActive() {
+  if (!radioCfg.use) return null;
+  const p = getPad();
+  return p && padMap(p) ? p : null;
+}
+function axisVal(p, a) { return a ? (p.axes[a.axis] || 0) * a.sign : 0; }
+function thrVal(p, m) { return Math.min(1, Math.max(0, (axisVal(p, m.thr) + 1) / 2)); }
+function stick(v) {
+  if (Math.abs(v) < RADIO.DEAD) return 0;
+  return v * (1 - RADIO.EXPO) + v * v * v * RADIO.EXPO;
+}
+
+// Svirčių nustatymas: pajudini svirtį – programa atpažįsta, kuri ašis ir kuria kryptimi
+const WIZ_STEPS = [
+  { key: 'thr',   name: 'Gazas',     text: 'GAZAS: patrauk gazo svirtį iki galo AUKŠTYN ir palaikyk.' },
+  { key: 'yaw',   name: 'Posūkis',   text: 'POSŪKIS (yaw): stumk posūkio svirtį į DEŠINĘ ir palaikyk.' },
+  { key: 'pitch', name: 'Pirmyn',    text: 'PIRMYN (pitch): stumk pitch svirtį NUO SAVĘS ir palaikyk.' },
+  { key: 'roll',  name: 'Į šoną',    text: 'Į ŠONĄ (roll): stumk roll svirtį į DEŠINĘ ir palaikyk.' },
+];
+let wiz = null;
+
+function startWizard() {
+  const p = getPad();
+  if (!p) { $('radioStatus').textContent = '✗ Pultas nerastas. Pajudink svirtis ir bandyk dar kartą.'; return; }
+  wiz = { padId: p.id, step: 0, map: {}, used: new Set(), cand: null, since: 0 };
+  wizStep(p);
+  show('wizBox');
+}
+function wizStep(p) {
+  wiz.base = Array.from(p.axes);
+  wiz.cand = null;
+  const st = WIZ_STEPS[wiz.step];
+  $('wizText').textContent = `${wiz.step + 1}/${WIZ_STEPS.length}. ${st.text}`
+    + (wiz.step === 0 ? ' (Prieš tai: gazas apačioje, kitos svirtys per vidurį.)' : '');
+}
+function wizPoll() {
+  if (!wiz) return;
+  const p = allPads().find((x) => x.id === wiz.padId);
+  if (!p) return;
+  let best = null;
+  p.axes.forEach((v, i) => {
+    if (wiz.used.has(i)) return;
+    const dlt = v - (wiz.base[i] || 0);
+    if (Math.abs(dlt) > 0.5 && (!best || Math.abs(dlt) > Math.abs(best.dlt))) best = { i, dlt };
+  });
+  const now = performance.now();
+  if (!best) { wiz.cand = null; return; }
+  if (!wiz.cand || wiz.cand.i !== best.i) { wiz.cand = best; wiz.since = now; return; }
+  if (now - wiz.since < 500) return;        // svirtis turi būti palaikyta pusę sekundės
+
+  const st = WIZ_STEPS[wiz.step];
+  wiz.map[st.key] = { axis: best.i, sign: best.dlt > 0 ? 1 : -1 };
+  wiz.used.add(best.i);
+  wiz.step++;
+  if (wiz.step < WIZ_STEPS.length) { wizStep(p); return; }
+
+  radioCfg.maps[wiz.padId] = wiz.map;       // baigta
+  radioCfg.use = true;
+  saveRadioCfg();
+  wiz = null;
+  hide('wizBox');
+  $('radioUse').checked = true;
+  $('radioStatus').textContent = '✓ Svirtys nustatytos. Galima skristi pultu.';
+}
+
+function mapInfo(p) {
+  const m = padMap(p);
+  if (!m) return 'Svirtys dar nenustatytos – spausk „Nustatyti svirtis“.';
+  return 'Nustatyta: ' + WIZ_STEPS.map((s) => `${s.name} – ašis ${m[s.key].axis + 1}${m[s.key].sign < 0 ? ' (apversta)' : ''}`).join(', ') + '.';
+}
+
+// Langas: rodo pultą ir gyvai – svirčių padėtis
+function radioUiTick() {
+  wizPoll();
+  if ($('radioOverlay').classList.contains('hidden')) return;
+  const p = getPad();
+  if (!p) {
+    $('radioStatus').classList.add('bad');
+    if (!wiz) $('radioStatus').textContent = 'Pultas nerastas. Prijunk USB, pasirink USB Joystick (HID) ir pajudink svirtis.';
+    $('radioBars').innerHTML = '';
+    $('radioMapInfo').textContent = '';
+    return;
+  }
+  $('radioStatus').classList.remove('bad');
+  if (!wiz && !$('radioStatus').textContent.startsWith('✓')) $('radioStatus').textContent = `Rastas: ${p.id}`;
+  const m = padMap(p) || {};
+  const names = {};
+  WIZ_STEPS.forEach((s) => { if (m[s.key]) names[m[s.key].axis] = s.name; });
+  let html = '';
+  p.axes.forEach((v, i) => {
+    const left = 50 + Math.min(0, v) * 50, width = Math.abs(v) * 50;
+    html += `<span>${names[i] || 'Ašis ' + (i + 1)}</span>`
+          + `<div class="bar"><b></b><i style="left:${left}%;width:${width}%"></i></div>`
+          + `<span>${v.toFixed(2)}</span>`;
+  });
+  $('radioBars').innerHTML = html;
+  $('radioMapInfo').textContent = mapInfo(p);
+}
+setInterval(radioUiTick, 80);
+
+function openRadio() {
+  pauseFlight();
+  hide('missionOverlay');
+  hide('tokenOverlay');
+  $('radioStatus').textContent = '';
+  $('radioUse').checked = radioCfg.use;
+  hide('wizBox');
+  wiz = null;
+  show('radioOverlay');
+  radioUiTick();
+}
+function closeRadio() {
+  wiz = null;
+  hide('radioOverlay');
+  resumeFlight();
 }
 
 // ===== FPV objektyvas (F) =====
@@ -989,6 +1317,7 @@ window.addEventListener('keydown', (e) => {
     if (e.code === 'KeyL') { e.preventDefault(); toggleMode(); return; }
     if (e.code === 'KeyN') { e.preventDefault(); toggleIr(); return; }
     if (e.code === 'KeyF') { e.preventDefault(); toggleLens(); return; }
+    if (e.code === 'KeyM') { e.preventDefault(); toggleFlightMode(); return; }
     if (e.code === 'KeyZ') { e.preventDefault(); setNoise(noiseLevel - 1); return; }
     if (e.code === 'KeyX') { e.preventDefault(); setNoise(noiseLevel + 1); return; }
     if (e.code === 'NumpadAdd' || e.code === 'Equal')       { e.preventDefault(); setDetail(detail + 1); return; }
@@ -1024,6 +1353,16 @@ $('missionName').addEventListener('keydown', (e) => { if (e.key === 'Enter') sav
 
 $('btnMission').addEventListener('click', () => openMission(true));
 $('btnToken').addEventListener('click', openToken);
+$('btnRadio').addEventListener('click', openRadio);
+$('radioClose').addEventListener('click', closeRadio);
+$('radioSetup').addEventListener('click', startWizard);
+$('radioUse').addEventListener('change', () => {
+  radioCfg.use = $('radioUse').checked;
+  saveRadioCfg();
+  const p = getPad();
+  if (radioCfg.use && p && !padMap(p)) $('radioStatus').textContent = 'Pirma nustatyk svirtis.';
+});
+window.addEventListener('gamepadconnected', () => radioUiTick());
 
 liveHint('startInput', 'startHint');
 liveHint('targetInput', 'targetHint');
