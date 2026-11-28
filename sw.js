@@ -1,13 +1,19 @@
-/* FPV komanda – veikia ir be interneto: failai laikomi telefone, atnaujinami fone */
-const C='fpv-komanda-v20';
-const FILES=['./','./index.html','./manifest.webmanifest','./icon-192.png','./icon-512.png'];
-self.addEventListener('install',e=>{e.waitUntil(caches.open(C).then(c=>c.addAll(FILES)));self.skipWaiting();});
-self.addEventListener('activate',e=>{e.waitUntil(caches.keys().then(ks=>Promise.all(ks.filter(k=>k!==C).map(k=>caches.delete(k)))).then(()=>self.clients.claim()));});
-self.addEventListener('fetch',e=>{
-  if(e.request.method!=='GET'||new URL(e.request.url).origin!==location.origin) return;
-  e.respondWith(caches.open(C).then(async c=>{
-    const hit=await c.match(e.request,{ignoreSearch:true});
-    const net=fetch(e.request).then(r=>{if(r&&r.ok) c.put(e.request,r.clone());return r;}).catch(()=>null);
-    return hit||(await net)||c.match('./index.html');
-  }));
+/* Šis failas tik išvalo per klaidą čia įkeltos „FPV komanda“ programos likučius naršyklėje.
+   Simuliatoriui jo nereikia: jis ištrina senus /fpv-sim/ failus iš talpyklos ir pats save išregistruoja.
+   Kitų programų (kitų repo) talpyklos neliečiamos. Po kelių savaičių šį failą galima ištrinti. */
+self.addEventListener('install', () => self.skipWaiting());
+
+self.addEventListener('activate', (event) => {
+  event.waitUntil((async () => {
+    const names = await caches.keys();
+    for (const name of names) {
+      const cache = await caches.open(name);
+      for (const req of await cache.keys()) {
+        if (new URL(req.url).pathname.startsWith('/fpv-sim/')) await cache.delete(req);
+      }
+    }
+    await self.registration.unregister();
+    const wins = await self.clients.matchAll({ type: 'window' });
+    wins.forEach((w) => w.navigate(w.url));   // perkrauti atidarytus langus jau be senos programos
+  })());
 });
